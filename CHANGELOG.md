@@ -6,6 +6,8 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Added
+- A clue for certificate errors from curl, Go and Python, with a separate one
+  for an expired certificate. It never suggests switching the check off.
 - Clues for Python `UnicodeEncodeError: 'ascii' codec` errors and shell
   `setlocale` warnings, leading with `LC_ALL` updates or unsetting `LC_ALL`
   and keeping warnings from hiding more specific clues such as a missing

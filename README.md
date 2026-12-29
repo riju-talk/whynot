@@ -207,7 +207,7 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
   different program versions on two machines. It says "Not explained" instead
   of guessing. When the error itself says enough, it adds a clue, labeled as not
   proven: missing folders and broken links, sudo passwords, files that
-  belong to someone else, options that differ
+  belong to someone else, certificate errors, options that differ
   between Mac and Linux, locale errors and warnings (such as Python's ASCII
   codec error or `setlocale` warnings), and hidden characters or Windows line
   endings in a script.
