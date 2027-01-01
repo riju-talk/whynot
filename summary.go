@@ -28,6 +28,7 @@ func cmdSummary(args []string) int {
 	fs := newFlags("summary")
 	setup := fs.String("setup", "", "")
 	code := fs.Int("exit", 1, "")
+	clueFile := fs.String("clue-file", "", "")
 	if err := fs.Parse(args); err != nil {
 		return flagFail(fs, err)
 	}
@@ -51,7 +52,13 @@ func cmdSummary(args []string) int {
 			setupBad = true
 		}
 	}
-	fmt.Print(summary(*code, output, here, there, setupBad))
+	report, clue := summary(*code, output, here, there, setupBad)
+	if *clueFile != "" {
+		if err := writePrivate(*clueFile, []byte(clue)); err != nil {
+			return fail("%v", err)
+		}
+	}
+	fmt.Print(report)
 	return 0
 }
 
@@ -81,15 +88,16 @@ func readEnd(path string, limit int64) (string, error) {
 	return string(bytes.ToValidUTF8(b, []byte("?"))), nil
 }
 
-// summary writes the report. there is nil when no setup was saved.
-func summary(code int, output string, here Snapshot, there *Snapshot, setupBad bool) string {
+// summary returns the report and its clue. there is nil when no setup was saved.
+func summary(code int, output string, here Snapshot, there *Snapshot, setupBad bool) (report, clue string) {
 	lines := outputTail(output, here.Context.Env)
 	text := strings.Join(lines, "\n")
+	clue = summaryClue(code, text, here.Context)
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "## whynot: the command failed (exit %d)\n\n", code)
-	if c := summaryClue(code, text, here.Context); c != "" {
-		fmt.Fprintf(&b, "**A clue, not proven:** %s\n\n", c)
+	if clue != "" {
+		fmt.Fprintf(&b, "**A clue, not proven:** %s\n\n", clue)
 	} else {
 		b.WriteString("whynot found no clue in the output.\n\n")
 	}
@@ -110,7 +118,7 @@ func summary(code int, output string, here Snapshot, there *Snapshot, setupBad b
 			b.WriteString("whynot found no differences in what it compares.\n")
 		}
 	}
-	return b.String() + "\n"
+	return b.String() + "\n", clue
 }
 
 // outputTail returns the last lines of the output, safe to show again.
@@ -151,6 +159,9 @@ func codeBlock(s string) string {
 // there are limited to letters, digits and _.+-
 func summaryClue(code int, output string, c Context) string {
 	f := newFailing(c, code) // the output is all there is: not which script ran
+	if s := unsetClue(output, c.Env); s != "" {
+		return s
+	}
 	if s := textClue(output, f); s != "" {
 		return s
 	}
@@ -305,8 +316,8 @@ func setupDiff(there, here Snapshot, output string) string {
 
 	// PATH folders from another computer rarely exist here, so only show a few.
 	var dirs []string
-	have := strings.Split(b.Env["PATH"], ":")
-	for _, d := range strings.Split(g.Env["PATH"], ":") {
+	have := splitPathOf(here.OS, b.Env["PATH"])
+	for _, d := range splitPathOf(there.OS, g.Env["PATH"]) {
 		if d != "" && !has(have, d) && !has(dirs, d) {
 			dirs = append(dirs, d)
 		}

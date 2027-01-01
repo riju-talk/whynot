@@ -6,13 +6,53 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Added
-- A clue for certificate errors from curl, Go and Python, with a separate one
-  for an expired certificate. It never suggests switching the check off. Thanks to
-  Rijusmit Biswas (@riju-talk), in #143.
+- A clue for certificate errors from curl, Go and Python, with a separate one for an
+  expired certificate. It never suggests switching the check off (by @riju-talk).
+- JSON reports include an unproven `clue` and a list of `odd_characters` in the script
+  (by @raunaksahahere).
+- When a command is not found here either, the report suggests `./` for a program in
+  this folder, or says that only your own shell knows an alias or a function
+  (by @sankariganesh).
+- Startup file and line hints for Bun, Deno and conda environment folders that are
+  missing from PATH (by @piyushkumarr16).
+- A clue that names the variable when a shell says it is not set, for bash,
+  dash, zsh and BusyBox messages (#102).
+- A clue when a program may be damaged or built for another processor or
+  operating system (by @SuNeK9).
+- Clues when a program cannot start because a shared library is missing, on
+  Linux and Mac, or because it was built for a newer Linux
+  (by @SamsonEnochRepos).
+- Clues when Docker cannot be reached, or this account may not use it,
+  including the new messages of Docker 29 (by @SamsonEnochRepos).
+- Clues when a program needs a screen, such as a browser or Matplotlib, or
+  when `TERM` is not set (by @SamsonEnochRepos).
+- The GitHub Action exposes `exit-code` and `clue` for later steps.
+  `whynot summary --clue-file FILE` also saves the clue separately (by @sam2900).
+- `record`, `explain`, `env` and `diff` work on Windows, also for batch files. Test
+  runs have no terminal there, and `cron`, `ci` and `ssh` do not work yet (by @Kukzze).
 - Clues for Python `UnicodeEncodeError: 'ascii' codec` errors and shell
   `setlocale` warnings, leading with `LC_ALL` updates or unsetting `LC_ALL`
   and keeping warnings from hiding more specific clues such as a missing
   program. Thanks to Rishi Yadav (@Rishi9105), in #142.
+
+### Changed
+- whynot runs your command fewer times when two or more differences cause a failure
+  together. It no longer tests the same mix of differences twice (by @Kukzze).
+
+### Fixed
+- Startup file clues for fish also look in `conf.d`, and no longer say that only a
+  terminal loads fish's files (by @kushagraks-io).
+- Recording and replay agree on exit 126 when a script interpreter path
+  runs through a regular file or a symlink loop. A missing interpreter
+  still reports 127 (#161).
+- `diff` and `--list` now show differences in host name, operating system
+  and processor (#98).
+- `whynot cron --json` includes the warning about `%` in `setup_notes` when
+  you pass a command directly. BusyBox cron has no such warning.
+  Fixed by Muhammad Usama (@MUHAMMADUSAMA64874) in #100.
+- Shell values with octal escapes now round-trip when the escaped byte is
+  followed by a digit (by @Aditya-ha11).
+- Shell values beginning with `=` are quoted safely for Zsh.
 
 ## 0.7.0 - 2026-12-28
 

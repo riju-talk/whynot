@@ -81,6 +81,9 @@ Fix:
        PATH=/usr/bin:/bin:/home/sam/.nvm/versions/node/v24.1.0/bin
 ```
 
+For fish, startup-file clues also scan `~/.config/fish/conf.d/*.fish` before
+`config.fish`. [Fish reads these files in non-interactive shells too](https://fishshell.com/docs/current/#configuration), so a terminal is not required. If two files set the same variable, whynot does not name a source.
+
 **It works in one place and fails in another.** Record it in both, then ask:
 
 ```
@@ -100,6 +103,9 @@ is missing, or shows the latest pass and fail if they are different commands.
 whynot env -o ci.json            # there
 whynot diff ci.json              # here
 ```
+
+Both `diff` and `--list` show a `machine` line when the host name, operating
+system or processor differs.
 
 Or put `whynot env` at the top of a CI job to print its setup, with secrets hidden.
 
@@ -131,6 +137,10 @@ code, and the job's summary page shows the end of the output and a likely
 cause. With one failing run there is no proof, so it is labeled a clue.
 For example, if `timeout` or `nohup` cannot find a program, the clue names it.
 
+When a command is not found, the report suggests `./` for an
+executable in the current directory. It also explains that aliases and shell functions are
+only available in the interactive shell.
+
 **The command runs once.** The action never uses `explain` or `cron`, so it is
 safe for a deploy.
 
@@ -161,6 +171,29 @@ can miss some, and it holds your user name, machine name and folders.
 | `version` | The whynot release to use. |
 | `whynot-path` | A whynot program you already have, so nothing is downloaded. |
 
+| Output | |
+| --- | --- |
+| `exit-code` | The command's exit code, including `0` on success. |
+| `clue` | The clue from the report, or an empty string on success or when no clue is available. |
+
+Give the step an `id` to use its outputs later. The clue can contain text
+from the command, so pass it through `env` and quote it in the shell.
+
+```yaml
+- uses: thecodeworm/whynot@v0
+  id: tests
+  with:
+    run: ./test.sh
+- if: failure()
+  env:
+    CLUE: ${{ steps.tests.outputs.clue }}
+  run: echo "$CLUE"
+```
+
+The Action uses `whynot summary --clue-file FILE` to save the clue separately
+from the Markdown report. With an older whynot that lacks this option, the
+report still works and the `clue` output is empty.
+
 Good to know:
 
 - It works on Linux and macOS runners, x64 and arm64. Not on Windows.
@@ -169,8 +202,8 @@ Good to know:
 - The version is fixed for each release of the action, so a new whynot cannot
   change your job until you update.
 - Errors and normal output are merged into one stream.
-- `GITHUB_ENV` and `GITHUB_PATH` work. Step outputs written to `GITHUB_OUTPUT`
-  are not passed on.
+- `GITHUB_ENV` and `GITHUB_PATH` work. The command gets its own `GITHUB_OUTPUT`
+  file. Its outputs stay private to the command.
 - The summary repeats the last lines of the output. Secrets that GitHub or
   whynot recognize are hidden. Nothing is uploaded anywhere else.
 
@@ -178,7 +211,7 @@ Good to know:
 
 | In your terminal | There | You see |
 | --- | --- | --- |
-| nvm, pyenv, Go or Homebrew is in PATH | cron has only `/usr/bin:/bin` | `command not found`, exit 127 |
+| nvm, pyenv, Bun, Deno, a conda environment, Go or Homebrew is in PATH | cron has only `/usr/bin:/bin` | `command not found`, exit 127 |
 | You are in the project folder | cron starts in your home folder, CI at the top of the checkout | `No such file or directory` |
 | bash or zsh runs it | cron uses `sh`, which is dash on Debian and Ubuntu | `[[: not found`, `unexpected operator` |
 | Your local time zone | CI machines use UTC | dates off by a day |
@@ -210,7 +243,12 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
   belong to someone else, certificate errors, options that differ
   between Mac and Linux, locale errors and warnings (such as Python's ASCII
   codec error or `setlocale` warnings), and hidden characters or Windows line
-  endings in a script.
+  endings in a script. For `Exec format error` or `bad CPU type in executable`,
+  the program may be damaged or built for another processor or operating system.
+  Run `file ./tool` to see what `./tool` was built for. It also says when a
+  shared library is missing, or the program was built for a newer Linux, and
+  when Docker cannot be reached or this account may not use it, and when a
+  program needs a screen or `TERM` is not set.
 - **Fully compare two machines.** You can copy a recording over from CI
   (`record -o run.json`) and run `whynot explain good.json bad.json`, but
   settings that only make sense on the other machine are listed, not tested.
@@ -228,12 +266,25 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
 - **End everything a test run starts, on a Mac.** A program that moves to its own
   session, as daemons do, keeps running after the test. On Linux whynot ends it, unless
   whynot was started by `exec` from a script with other programs in the background.
-- **Run on Windows.**
+- **Do everything on Windows.** `record`, `explain`, `env` and `diff` work there, also
+  for batch files. Install whynot with Go. `cron`, `ci` and `ssh` do not work yet.
+  A test run has no terminal, so a difference in that is listed, not tested. Limits,
+  file permissions, and the errors of `cmd` and PowerShell are not looked at. `-c`
+  runs code with `cmd`, unless `SHELL` names another shell. A folder in `WHYNOT_DIR`
+  is only as private as the one it is in.
+
+Each "Not explained" answer has its own next step: see
+[docs/answers.md](docs/answers.md).
 
 ## In scripts
 
 Add `--yes` to skip the question and `--json` for output a program can read. In
 `--json`, `setup_notes` holds what whynot had to assume about cron or ssh here.
+For `whynot cron --yes --json -- date +%F`, it also warns that cron treats
+`%` as a line break. BusyBox cron treats it literally.
+
+The `clue` string and `odd_characters` list give unproven hints, separate from
+`causes`. They are `""` and `[]` when there are no hints.
 
 | Exit code | `cron`, `ci`, `ssh` | `explain` |
 | --- | --- | --- |
@@ -242,7 +293,10 @@ Add `--yes` to skip the question and `--json` for output a program can read. In
 | 2 | wrong usage, or you said no | same |
 | 3 | no clear answer | same |
 
-`record` always exits with your command's own code.
+`record` always exits with your command's own code. For an executable script
+whose interpreter cannot be started, `record` and replay report 127 if the
+interpreter is missing, or 126 if its path runs through a regular file or a
+symlink loop. In replay, this is the command's `exit_code` in `--json`.
 
 ## Secrets
 

@@ -16,8 +16,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"golang.org/x/term"
 )
 
 var version = "dev"
@@ -51,6 +49,7 @@ ask first. Do not use them on something like a deploy.
 'whynot help COMMAND' shows more about one command.
 
 Options for record:   -o FILE      save the recording to FILE
+Options for summary:  --clue-file FILE  save just the clue to FILE
 Options for explain, cron, ci and ssh:
   --yes                do not ask before running
   --list               only list the differences, run nothing
@@ -147,7 +146,7 @@ func wantsHelp(args []string) bool {
 	return false
 }
 
-var takesValue = map[string]bool{"o": true, "c": true, "timeout": true, "max-runs": true, "input": true, "setup": true, "exit": true}
+var takesValue = map[string]bool{"o": true, "c": true, "timeout": true, "max-runs": true, "input": true, "setup": true, "exit": true, "clue-file": true}
 
 const runOptions = `
   --yes            do not ask before running
@@ -210,11 +209,12 @@ are hidden. Handy at the top of a CI job. -o saves it for 'whynot diff'.`,
 whynot diff SAVED SAVED
 
 Compares a saved setup with this shell, or two with each other. Runs nothing.`,
-	"summary": `whynot summary [--setup SAVED] [--exit N] OUTPUT
+	"summary": `whynot summary [--setup SAVED] [--exit N] [--clue-file FILE] OUTPUT
 
 Writes a Markdown report about a command that just failed here, from a file
 with its output. Runs nothing. Anything it says about the cause is a clue,
 not proven. --setup compares this shell with one saved by 'whynot env -o'.
+--clue-file writes just the clue to FILE, leaving it empty if there is none.
 The GitHub Action uses it.`,
 	"list": `whynot list [--json]
 
@@ -284,8 +284,6 @@ func cmdRecord(args []string) int {
 	fmt.Fprintf(os.Stderr, "whynot: %s, recorded in %s\n", word, path)
 	return code
 }
-
-var reference = regexp.MustCompile(`"?\$(\w+|\{\w+\})"?`)
 
 type explainFlags struct {
 	yes, list bool
@@ -454,11 +452,17 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 	if good.Host != host && bad.Host != host {
 		return fail("both recordings are from other machines, so this one cannot test them.\nRun explain on one of those machines, or use --list to see the differences")
 	}
+	if (good.OS == "windows") != (bad.OS == "windows") {
+		return fail("one recording is from Windows and the other is not, so no machine can test both. Use --list to see the differences")
+	}
+	if len(x.input) > 0 && !hasTerminals {
+		return fail("--input is typed into a terminal, and a test run has none on Windows yet")
+	}
 	if x.timeout == 0 {
 		x.timeout = max(10*time.Second, 3*time.Duration(max(good.DurationMS, bad.DurationMS))*time.Millisecond)
 	}
 	if !x.yes {
-		if !term.IsTerminal(0) {
+		if !isTerminal(os.Stdin) {
 			return fail("explain runs your command many times. Add --yes if that is safe, or --list to only compare")
 		}
 		// Show all of it. A recording can come from someone else, and the end of
@@ -503,16 +507,19 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 		}
 	}()
 	e := &experiment{ctx: ctx, timeout: x.timeout, maxRuns: x.maxRuns, input: x.input}
-	if term.IsTerminal(2) && os.Getenv("TERM") != "dumb" {
+	if isTerminal(os.Stderr) && os.Getenv("TERM") != "dumb" && readsEscapes(os.Stderr) {
 		e.progress = func(n int) { fmt.Fprintf(os.Stderr, "\rtest run %d...", n) }
 	}
 	rep := explain(e, good, bad, host, now)
 	rep.Cut, rep.About = x.cut, x.about
+	if none := [3]bool{}; !hasTerminals && rep.Status != "found" && good.Context.TTY == bad.Context.TTY && good.Context.TTY != none {
+		rep.About = append(rep.About, "both were recorded in a terminal, and a test run has none on Windows yet. If the command needs one, that can be why.")
+	}
 	if e.progress != nil {
 		fmt.Fprint(os.Stderr, "\r\033[K")
 	}
 	if x.json {
-		printJSON(rep.answer())
+		printJSON(rep.answer(bad.ExitCode, bad.Stderr))
 	} else {
 		p.report(rep, bad.ExitCode, bad.Stderr)
 		p.about(rep.About)
@@ -570,22 +577,22 @@ func alsoRuns(now map[string]string, setups ...Context) []string {
 			}
 			switch {
 			case k == "PATH":
-				for _, d := range strings.Split(v, ":") {
+				for _, d := range splitPath(v) {
 					if st, err := os.Stat(d); d != "" && filepath.IsAbs(d) && (err != nil || !st.IsDir()) {
 						continue // nothing can run from there
 					}
-					if !has(strings.Split(now[k], ":"), d) {
+					if !has(splitPath(now[k]), d) {
 						add("programs from the folder " + shellQuote(orDot(d)))
 					}
 				}
-			case runsCode.MatchString(k), k == "SHELL" && !usualShell(v):
+			case canRunCode(k), k == "SHELL" && !usualShell(v):
 				if secret[k] {
 					v = "(hidden)"
 				}
 				add(k + "=" + strings.ReplaceAll(v, "\n", " "))
 			}
 		}
-		if c.Cwd != cwd && c.Script == "" && strings.Contains(c.Argv[0], "/") && !filepath.IsAbs(c.Argv[0]) {
+		if c.Cwd != cwd && c.Script == "" && strings.ContainsAny(c.Argv[0], separators) && !filepath.IsAbs(c.Argv[0]) {
 			add("the command is started in " + shellQuote(c.Cwd))
 		}
 	}
